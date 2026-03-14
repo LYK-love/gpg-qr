@@ -1,0 +1,9 @@
+{
+  "chunk_count": 1,
+  "encoding": "zlib+base64",
+  "kind": "gpg-private-key",
+  "original_size": 2640,
+  "sha256": "ed7eb4433d450e72358f7816631e381a46fb22fe44d0b3c61d05cb7b050b675f",
+  "source_format": "armor",
+  "version": 1
+}

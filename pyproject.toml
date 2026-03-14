@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpg-qr"
+version = "0.1.0"
+description = "Convert GPG/OpenPGP private keys to QR codes and back."
+readme = "README.en.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "AI and human collaborators" }]
+dependencies = ["opencv-python", "qrcode[pil]", "zxing-cpp"]
+
+[project.scripts]
+gpg-qr = "gpg_qr.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

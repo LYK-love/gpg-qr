@@ -1,0 +1,12 @@
+__pycache__/
+tests/__pycache__/
+.pytest_cache/
+.coverage
+.DS_Store
+.venv/
+venv/
+build/
+dist/
+src/*.egg-info/
+src/gpg_qr/__pycache__/
+*.egg-info/
