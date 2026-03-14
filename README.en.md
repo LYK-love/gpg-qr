@@ -10,7 +10,9 @@ Convert GPG private keys to QR images for paper backup and recovery.
 
 The [demo QR](docs/assets/demo-qrs/demo-privatekey.001-of-001.png) shown above corresponds to this [demo `.asc` file](docs/assets/demo-privatekey.asc); both are synthetic public demo data only.
 
-One of the main use cases for this project is turning a private key into QR codes that can be printed and stored on paper, making later recovery practical with a camera or scanner instead of OCR or manual re-entry of long armored text. One simple reason is that well-preserved paper can outlast disks, tapes, USB drives, and many other storage media by a wide margin. For more background on this idea, see [paperkey](https://github.com/dmshaw/paperkey).
+This project exists to make it practical to store a private key on paper. One common reason for choosing paper backup is that well-preserved paper can outlast disks, tapes, USB drives, and many other storage media by a wide margin. For more background on why someone might want to keep key material on paper, see [paperkey](https://github.com/dmshaw/paperkey).
+
+But if you simply print the armored private key text onto paper, getting it back into a computer later becomes awkward: you either rely on OCR devices or online OCR services, which can introduce recognition errors and possible data leakage, or you manually read and re-enter a very long string. This project solves that problem by turning the private key into QR codes that are better suited for printing on paper and later scanning back into a device.
 
 Shortest demo:
 

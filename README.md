@@ -10,7 +10,9 @@ Convert GPG private keys to QR images for paper backup and recovery.
 
 上面这张 [demo QR](docs/assets/demo-qrs/demo-privatekey.001-of-001.png) 对应的是这个 [demo `.asc` 文件](docs/assets/demo-privatekey.asc)，两者都只是公开演示用的合成数据。
 
-这个项目的一个核心用途，是把 private key 转成适合纸质备份的二维码，方便之后由设备扫码恢复；相比直接打印超长 armored 文本，这通常比 OCR 或人工录入更实际。一个常见动机是，妥善保存的纸张寿命往往远长于磁盘、磁带、U 盘等存储介质。关于这个方向的更多背景，可以参考 [paperkey](https://github.com/dmshaw/paperkey)。
+这个项目是为了方便把 private key 保存到纸张上。之所以有人会选择纸质备份，一个常见原因是：妥善保存的纸张寿命往往远长于磁盘、磁带、U 盘等存储介质。关于为什么要把密钥材料保存到纸上，可以参考 [paperkey](https://github.com/dmshaw/paperkey)。
+
+但如果只是把 armored private key 文本直接打印到纸上，后续再导回电脑会很麻烦：要么依赖 OCR 设备或在线服务，带来识别错误和潜在的数据泄露风险；要么只能靠人眼去辨认和录入超长字符串，实际非常不方便。这个项目的作用，就是把 private key 转成更适合打印到纸上、也更适合之后由设备扫码恢复的二维码。
 
 最短 demo：
 
