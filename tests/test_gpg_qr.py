@@ -24,6 +24,14 @@ def merge_env(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def write_payload_texts(directory: Path, payloads: list[str], shuffle: bool = False) -> None:
+    items = list(payloads)
+    if shuffle:
+        random.Random(7).shuffle(items)
+    for index, payload in enumerate(items, start=1):
+        (directory / f"payload-{index:03d}.txt").write_text(payload + "\n", encoding="utf-8")
+
+
 class GpgQrTests(unittest.TestCase):
     def test_cli_version(self) -> None:
         result = subprocess.run(
@@ -34,7 +42,7 @@ class GpgQrTests(unittest.TestCase):
             text=True,
             check=True,
         )
-        self.assertIn("gpg-qr 0.1.0", result.stdout)
+        self.assertIn("gpg-qr 0.2.0", result.stdout)
 
     def test_armor_roundtrip(self) -> None:
         armored = binary_to_armor(SAMPLE_BINARY)
@@ -58,14 +66,27 @@ class GpgQrTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "missing"):
             decode_payloads(payloads[:-1])
 
-    def test_cli_encode_decode_roundtrip(self) -> None:
+    def test_decode_payloads_fails_on_mixed_sets(self) -> None:
+        left = make_qr_payloads(SAMPLE_BINARY * 2, "armor", chunk_size=120)
+        right = make_qr_payloads(SAMPLE_BINARY[::-1] * 2, "armor", chunk_size=120)
+        with self.assertRaisesRegex(Exception, "SHA-256 metadata does not match"):
+            decode_payloads([left[0], right[1]])
+
+    def test_decode_payloads_fails_on_duplicate_chunk(self) -> None:
+        payloads = make_qr_payloads(SAMPLE_BINARY * 2, "armor", chunk_size=120)
+        with self.assertRaisesRegex(Exception, "incomplete"):
+            decode_payloads([payloads[0], payloads[0]])
+
+    def test_cli_encode_assemble_roundtrip(self) -> None:
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             key_path = tmp_path / "key.asc"
             qr_dir = tmp_path / "qrs"
-            output_path = tmp_path / "decoded.asc"
+            payload_dir = tmp_path / "payloads"
+            output_path = tmp_path / "assembled.asc"
             manifest_path = qr_dir / "manifest.json"
             key_path.write_text(binary_to_armor(SAMPLE_BINARY), encoding="utf-8")
+            payload_dir.mkdir()
 
             env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
             subprocess.run(
@@ -84,14 +105,16 @@ class GpgQrTests(unittest.TestCase):
                 check=True,
                 env=env,
             )
+            payloads = make_qr_payloads(SAMPLE_BINARY, "armor")
+            write_payload_texts(payload_dir, payloads)
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "gpg_qr",
-                    "decode",
+                    "assemble",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--output",
                     str(output_path),
                     "--output-format",
@@ -109,13 +132,113 @@ class GpgQrTests(unittest.TestCase):
             self.assertEqual(manifest["source_format"], "armor")
             self.assertGreaterEqual(manifest["chunk_count"], 1)
 
+    def test_cli_assemble_roundtrip_from_single_multiline_payload_file(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            key_path = tmp_path / "key.asc"
+            payload_file = tmp_path / "payloads.txt"
+            output_path = tmp_path / "assembled.asc"
+            key_path.write_text(binary_to_armor(SAMPLE_BINARY * 2), encoding="utf-8")
+            payloads = make_qr_payloads(SAMPLE_BINARY * 2, "armor", chunk_size=100)
+            payload_file.write_text("\n".join(payloads) + "\n", encoding="utf-8")
+
+            env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "gpg_qr",
+                    "assemble",
+                    "--input",
+                    str(payload_file),
+                    "--output",
+                    str(output_path),
+                    "--output-format",
+                    "armor",
+                ],
+                cwd=PROJECT_ROOT,
+                check=True,
+                env=env,
+            )
+
+            self.assertEqual(output_path.read_text(encoding="utf-8"), key_path.read_text(encoding="utf-8"))
+
+    def test_cli_assemble_ignores_manifest_and_unrelated_files(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            key_path = tmp_path / "key.asc"
+            payload_dir = tmp_path / "payloads"
+            output_path = tmp_path / "assembled.asc"
+            key_path.write_text(binary_to_armor(SAMPLE_BINARY * 2), encoding="utf-8")
+            payload_dir.mkdir()
+
+            payloads = make_qr_payloads(SAMPLE_BINARY * 2, "armor", chunk_size=100)
+            write_payload_texts(payload_dir, payloads)
+            (payload_dir / "manifest.json").write_text("{\"ignored\":true}\n", encoding="utf-8")
+            (payload_dir / "notes.md").write_text("ignore me\n", encoding="utf-8")
+
+            env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "gpg_qr",
+                    "assemble",
+                    "--input",
+                    str(payload_dir),
+                    "--output",
+                    str(output_path),
+                    "--output-format",
+                    "armor",
+                ],
+                cwd=PROJECT_ROOT,
+                check=True,
+                env=env,
+            )
+
+            self.assertEqual(output_path.read_text(encoding="utf-8"), key_path.read_text(encoding="utf-8"))
+
+    def test_cli_binary_encode_assemble_roundtrip(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            key_path = tmp_path / "key.gpg"
+            payload_dir = tmp_path / "payloads"
+            output_path = tmp_path / "assembled.gpg"
+            payload_dir.mkdir()
+            key_path.write_bytes(SAMPLE_BINARY * 2)
+            payloads = make_qr_payloads(SAMPLE_BINARY * 2, "binary", chunk_size=100)
+            write_payload_texts(payload_dir, payloads, shuffle=True)
+
+            env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "gpg_qr",
+                    "assemble",
+                    "--input",
+                    str(payload_dir),
+                    "--output",
+                    str(output_path),
+                    "--output-format",
+                    "binary",
+                ],
+                cwd=PROJECT_ROOT,
+                check=True,
+                env=env,
+            )
+
+            self.assertEqual(output_path.read_bytes(), key_path.read_bytes())
+
     def test_cli_inspect_and_verify(self) -> None:
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             key_path = tmp_path / "key.asc"
             qr_dir = tmp_path / "qrs"
             manifest_path = qr_dir / "manifest.json"
+            payload_dir = tmp_path / "payloads"
             key_path.write_text(binary_to_armor(SAMPLE_BINARY), encoding="utf-8")
+            payload_dir.mkdir()
 
             env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
             subprocess.run(
@@ -134,6 +257,8 @@ class GpgQrTests(unittest.TestCase):
                 check=True,
                 env=env,
             )
+            payloads = make_qr_payloads(SAMPLE_BINARY, "armor")
+            write_payload_texts(payload_dir, payloads)
             inspect = subprocess.run(
                 [
                     sys.executable,
@@ -141,7 +266,7 @@ class GpgQrTests(unittest.TestCase):
                     "gpg_qr",
                     "inspect",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--manifest",
                     str(manifest_path),
                 ],
@@ -159,7 +284,7 @@ class GpgQrTests(unittest.TestCase):
                     "gpg_qr",
                     "inspect",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--manifest",
                     str(manifest_path),
                     "--json",
@@ -180,7 +305,7 @@ class GpgQrTests(unittest.TestCase):
                     "gpg_qr",
                     "verify",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--key",
                     str(key_path),
                     "--manifest",
@@ -200,7 +325,7 @@ class GpgQrTests(unittest.TestCase):
                     "gpg_qr",
                     "verify",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--key",
                     str(key_path),
                     "--manifest",
@@ -223,8 +348,10 @@ class GpgQrTests(unittest.TestCase):
             key_path = tmp_path / "key.asc"
             qr_dir = tmp_path / "qrs"
             manifest_path = qr_dir / "manifest.json"
+            payload_dir = tmp_path / "payloads"
             pdf_path = tmp_path / "backup.pdf"
             key_path.write_text(binary_to_armor(SAMPLE_BINARY), encoding="utf-8")
+            payload_dir.mkdir()
 
             env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
             subprocess.run(
@@ -274,14 +401,16 @@ class GpgQrTests(unittest.TestCase):
             self.assertTrue(pdf_path.exists())
             self.assertGreater(pdf_path.stat().st_size, 0)
 
-    def test_cli_decode_fails_with_corrupted_manifest(self) -> None:
+    def test_cli_assemble_fails_with_corrupted_manifest(self) -> None:
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             key_path = tmp_path / "key.asc"
             qr_dir = tmp_path / "qrs"
-            output_path = tmp_path / "decoded.asc"
+            payload_dir = tmp_path / "payloads"
+            output_path = tmp_path / "assembled.asc"
             manifest_path = qr_dir / "manifest.json"
             key_path.write_text(binary_to_armor(SAMPLE_BINARY), encoding="utf-8")
+            payload_dir.mkdir()
 
             env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
             subprocess.run(
@@ -300,6 +429,8 @@ class GpgQrTests(unittest.TestCase):
                 check=True,
                 env=env,
             )
+            payloads = make_qr_payloads(SAMPLE_BINARY, "armor")
+            write_payload_texts(payload_dir, payloads)
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["sha256"] = "0" * 64
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -309,9 +440,9 @@ class GpgQrTests(unittest.TestCase):
                     sys.executable,
                     "-m",
                     "gpg_qr",
-                    "decode",
+                    "assemble",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--output",
                     str(output_path),
                     "--output-format",
@@ -334,9 +465,11 @@ class GpgQrTests(unittest.TestCase):
             key_path = tmp_path / "key.asc"
             wrong_key_path = tmp_path / "wrong.asc"
             qr_dir = tmp_path / "qrs"
+            payload_dir = tmp_path / "payloads"
             manifest_path = qr_dir / "manifest.json"
             key_path.write_text(binary_to_armor(SAMPLE_BINARY), encoding="utf-8")
             wrong_key_path.write_text(binary_to_armor(SAMPLE_BINARY[::-1]), encoding="utf-8")
+            payload_dir.mkdir()
 
             env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
             subprocess.run(
@@ -355,6 +488,8 @@ class GpgQrTests(unittest.TestCase):
                 check=True,
                 env=env,
             )
+            payloads = make_qr_payloads(SAMPLE_BINARY, "armor")
+            write_payload_texts(payload_dir, payloads)
 
             result = subprocess.run(
                 [
@@ -363,7 +498,7 @@ class GpgQrTests(unittest.TestCase):
                     "gpg_qr",
                     "verify",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--key",
                     str(wrong_key_path),
                     "--manifest",
@@ -377,46 +512,52 @@ class GpgQrTests(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Decoded key does not match", result.stderr)
-
-    def test_cli_decode_fails_when_qr_chunk_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            key_path = tmp_path / "key.asc"
-            qr_dir = tmp_path / "qrs"
-            output_path = tmp_path / "decoded.asc"
-            key_path.write_text(binary_to_armor(SAMPLE_BINARY * 3), encoding="utf-8")
-
-            env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
-            subprocess.run(
+            verify_json = subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "gpg_qr",
-                    "encode",
+                    "verify",
                     "--input",
-                    str(key_path),
-                    "--output",
-                    str(qr_dir),
-                    "--write-manifest",
-                    "--chunk-size",
-                    "100",
+                    str(payload_dir),
+                    "--key",
+                    str(wrong_key_path),
+                    "--manifest",
+                    str(manifest_path),
+                    "--json",
                 ],
                 cwd=PROJECT_ROOT,
-                check=True,
                 env=env,
+                capture_output=True,
+                text=True,
             )
-            pngs = sorted(qr_dir.glob("*.png"))
-            self.assertGreater(len(pngs), 1)
-            pngs[-1].unlink()
+            self.assertNotEqual(verify_json.returncode, 0)
+            self.assertIn("Decoded key does not match", verify_json.stderr)
+
+    def test_cli_assemble_fails_when_payload_chunk_missing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            key_path = tmp_path / "key.asc"
+            payload_dir = tmp_path / "payloads"
+            output_path = tmp_path / "assembled.asc"
+            key_path.write_text(binary_to_armor(SAMPLE_BINARY * 3), encoding="utf-8")
+            payload_dir.mkdir()
+
+            env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
+            payloads = make_qr_payloads(SAMPLE_BINARY * 3, "armor", chunk_size=100)
+            write_payload_texts(payload_dir, payloads)
+            txts = sorted(payload_dir.glob("*.txt"))
+            self.assertGreater(len(txts), 1)
+            txts[-1].unlink()
 
             result = subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "gpg_qr",
-                    "decode",
+                    "assemble",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--output",
                     str(output_path),
                 ],
@@ -429,45 +570,30 @@ class GpgQrTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("missing", result.stderr)
 
-    def test_cli_decode_succeeds_with_renamed_shuffled_qrs(self) -> None:
+    def test_cli_assemble_succeeds_with_renamed_shuffled_payloads(self) -> None:
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             key_path = tmp_path / "key.asc"
-            qr_dir = tmp_path / "qrs"
+            payload_dir = tmp_path / "payloads"
             shuffled_dir = tmp_path / "shuffled"
-            output_path = tmp_path / "decoded.asc"
+            output_path = tmp_path / "assembled.asc"
             key_path.write_text(binary_to_armor(SAMPLE_BINARY * 3), encoding="utf-8")
+            payload_dir.mkdir()
             shuffled_dir.mkdir()
 
             env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "gpg_qr",
-                    "encode",
-                    "--input",
-                    str(key_path),
-                    "--output",
-                    str(qr_dir),
-                    "--chunk-size",
-                    "100",
-                ],
-                cwd=PROJECT_ROOT,
-                check=True,
-                env=env,
-            )
-            pngs = sorted(qr_dir.glob("*.png"))
-            random.Random(7).shuffle(pngs)
-            for index, png in enumerate(pngs, start=1):
-                png.rename(shuffled_dir / f"renamed-{index:03d}.png")
+            payloads = make_qr_payloads(SAMPLE_BINARY * 3, "armor", chunk_size=100)
+            write_payload_texts(payload_dir, payloads, shuffle=True)
+            txts = sorted(payload_dir.glob("*.txt"))
+            for index, txt in enumerate(txts, start=1):
+                txt.rename(shuffled_dir / f"renamed-{index:03d}.txt")
 
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "gpg_qr",
-                    "decode",
+                    "assemble",
                     "--input",
                     str(shuffled_dir),
                     "--output",
@@ -482,6 +608,39 @@ class GpgQrTests(unittest.TestCase):
 
             self.assertEqual(output_path.read_text(encoding="utf-8"), key_path.read_text(encoding="utf-8"))
 
+    def test_cli_assemble_fails_with_mixed_payload_sets(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            payload_dir = tmp_path / "payloads"
+            output_path = tmp_path / "assembled.asc"
+            payload_dir.mkdir()
+
+            left = make_qr_payloads(SAMPLE_BINARY * 2, "armor", chunk_size=120)
+            right = make_qr_payloads(SAMPLE_BINARY[::-1] * 2, "armor", chunk_size=120)
+            (payload_dir / "left-1.txt").write_text(left[0] + "\n", encoding="utf-8")
+            (payload_dir / "right-2.txt").write_text(right[1] + "\n", encoding="utf-8")
+
+            env = {"PYTHONPATH": str(PROJECT_ROOT / "src")}
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "gpg_qr",
+                    "assemble",
+                    "--input",
+                    str(payload_dir),
+                    "--output",
+                    str(output_path),
+                ],
+                cwd=PROJECT_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SHA-256 metadata does not match", result.stderr)
+
     @unittest.skipUnless(GPG_BIN is not None, "gpg is required for real-key integration test")
     def test_real_gpg_private_key_roundtrip(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -493,6 +652,7 @@ class GpgQrTests(unittest.TestCase):
             restored_key_path = tmp_path / "restored-real-key.asc"
             qr_dir = tmp_path / "real-key-qrs"
             manifest_path = qr_dir / "manifest.json"
+            payload_dir = tmp_path / "payloads"
 
             batch_path.write_text(
                 "\n".join(
@@ -539,6 +699,7 @@ class GpgQrTests(unittest.TestCase):
             original_key_path.write_text(export.stdout, encoding="utf-8")
 
             tool_env = merge_env({"PYTHONPATH": str(PROJECT_ROOT / "src")})
+            payload_dir.mkdir()
             subprocess.run(
                 [
                     sys.executable,
@@ -555,14 +716,16 @@ class GpgQrTests(unittest.TestCase):
                 check=True,
                 env=tool_env,
             )
+            payloads = make_qr_payloads(armor_to_binary(original_key_path.read_text(encoding="utf-8")), "armor")
+            write_payload_texts(payload_dir, payloads, shuffle=True)
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "gpg_qr",
-                    "decode",
+                    "assemble",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--output",
                     str(restored_key_path),
                     "--output-format",
@@ -581,7 +744,7 @@ class GpgQrTests(unittest.TestCase):
                     "gpg_qr",
                     "verify",
                     "--input",
-                    str(qr_dir),
+                    str(payload_dir),
                     "--key",
                     str(original_key_path),
                     "--manifest",

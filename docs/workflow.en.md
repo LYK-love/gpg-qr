@@ -2,7 +2,7 @@
 
 [中文](workflow.md) | [English](workflow.en.md)
 
-This document shows how to generate a test GPG key, convert it to QR codes, restore it, and verify the result.
+This document shows how to generate a test GPG key, convert it to QR codes, display or print them, scan them into text fragments, then assemble and verify the result.
 
 ## Prerequisites
 
@@ -18,8 +18,6 @@ python -m pip install -e .
 ```
 
 ## 1. Generate a Test Key
-
-The following commands generate a key pair in batch mode for testing only:
 
 ```bash
 cat > /tmp/gpg-qr-batch.txt <<'EOF'
@@ -57,11 +55,6 @@ uid                 [ultimate] gpg-qr test <gpg-qr-test@example.com>
 
 ```bash
 gpg --export-secret-keys --armor FINGERPRINT_OR_LONG_KEY_ID > /tmp/privatekey.asc
-```
-
-Confirm the file is ASCII armor:
-
-```bash
 head -n 5 /tmp/privatekey.asc
 ```
 
@@ -70,63 +63,65 @@ head -n 5 /tmp/privatekey.asc
 ```bash
 mkdir -p /tmp/gpg-qr-images
 gpg-qr encode --input /tmp/privatekey.asc --output /tmp/gpg-qr-images --write-manifest
-```
-
-`manifest.json` is only an optional verification artifact; the QR images alone are enough for recovery. Multiple QR images do not need to be named or supplied in order.
-
-If the key is large, the output directory will contain multiple QR images, for example:
-
-```bash
 ls -1 /tmp/gpg-qr-images
 ```
 
-## 4. Restore the Key from QR Codes
+`manifest.json` is only an optional verification artifact.
 
-```bash
-gpg-qr decode --input /tmp/gpg-qr-images --output /tmp/restored.asc --output-format armor --manifest /tmp/gpg-qr-images/manifest.json
+## 4. Display or Print the QR Codes
+
+Open the generated QR images on your computer screen, or print them on paper. Using a phone to scan the QR codes from your screen is a perfectly valid manual end-to-end test.
+If those images or any exported PDF only exist for printing onto paper, delete them from the computer as soon as printing is complete.
+
+## 5. Scan the QR Codes with a Device
+
+Use a phone, computer, or another device to scan the QR codes and save each scanned text fragment.
+Those scan results are JSON text; files such as `payload-001.txt` simply store one JSON string returned by one scan.
+
+For example, store one scanned payload per file:
+
+```text
+/tmp/scanned-payloads/
+├── payload-001.txt
+├── payload-002.txt
+└── payload-003.txt
 ```
 
-Without `manifest.json`, you can still restore directly:
+These payload files do not need to be named or supplied in order; the full set is enough.
+
+## 6. Assemble the Key
 
 ```bash
-gpg-qr decode --input /tmp/gpg-qr-images --output /tmp/restored.asc --output-format armor
+gpg-qr assemble --input /tmp/scanned-payloads --output /tmp/restored.asc --output-format armor --manifest /tmp/gpg-qr-images/manifest.json
 ```
 
-## 5. Verify the Restored Output
+Without `manifest.json`:
 
-Run a text diff:
+```bash
+gpg-qr assemble --input /tmp/scanned-payloads --output /tmp/restored.asc --output-format armor
+```
+
+## 7. Verify the Restored Output
 
 ```bash
 diff -u /tmp/privatekey.asc /tmp/restored.asc
-```
-
-You can also do a byte-for-byte check with `cmp`:
-
-```bash
 cmp /tmp/privatekey.asc /tmp/restored.asc
+gpg-qr verify --input /tmp/scanned-payloads --key /tmp/privatekey.asc --manifest /tmp/gpg-qr-images/manifest.json
 ```
 
-You can also let the project verify the result directly:
-
-```bash
-gpg-qr verify --input /tmp/gpg-qr-images --key /tmp/privatekey.asc --manifest /tmp/gpg-qr-images/manifest.json
-```
-
-For a printable cold backup, you can also export a PDF:
+For a printable cold backup PDF:
 
 ```bash
 gpg-qr export-pdf --input /tmp/gpg-qr-images --output /tmp/gpg-qr-backup.pdf --manifest /tmp/gpg-qr-images/manifest.json --title "GPG Cold Backup"
 ```
 
-## 6. Verify the Binary Format Path
-
-If you also want to verify binary export and restore:
+## 8. Verify the Binary Format Path
 
 ```bash
 gpg --export-secret-keys FINGERPRINT_OR_LONG_KEY_ID > /tmp/privatekey.gpg
 mkdir -p /tmp/gpg-qr-binary-images
 gpg-qr encode --input /tmp/privatekey.gpg --input-format binary --output /tmp/gpg-qr-binary-images
-gpg-qr decode --input /tmp/gpg-qr-binary-images --output /tmp/restored.gpg --output-format binary
+gpg-qr assemble --input /tmp/scanned-payloads-binary --output /tmp/restored.gpg --output-format binary
 cmp /tmp/privatekey.gpg /tmp/restored.gpg
 ```
 
@@ -134,4 +129,5 @@ cmp /tmp/privatekey.gpg /tmp/restored.gpg
 
 - `%no-protection` creates an unprotected test key and should only be used for temporary local verification
 - Do not share screenshots or QR images of real private keys
+- If QR images, PDFs, or exported key files are only intermediate artifacts, delete them when you are done
 - Large private keys being split into multiple QR images is expected

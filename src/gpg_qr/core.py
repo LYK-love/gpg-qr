@@ -10,9 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-import cv2
 import qrcode
-import zxingcpp
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -22,6 +20,7 @@ CRC24_INIT = 0xB704CE
 CRC24_POLY = 0x1864CFB
 DEFAULT_CHUNK_SIZE = 800
 SUPPORTED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+SUPPORTED_TEXT_SUFFIXES = {".txt", ".json", ".log"}
 PDF_PAGE_SIZES = {
     "a4": (2480, 3508),
     "letter": (2550, 3300),
@@ -237,33 +236,6 @@ def encode_qr_image(payload_text: str, path: Path) -> None:
     rendered.save(path)
 
 
-def decode_qr_image(path: Path) -> str:
-    image = cv2.imread(str(path))
-    if image is None:
-        raise GpgQrError(f"Failed to read image: {path}")
-    detector = cv2.QRCodeDetector()
-    variants = [image]
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    variants.append(gray)
-    _, thresholded = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    variants.append(thresholded)
-
-    for variant in variants:
-        text, _, _ = detector.detectAndDecode(variant)
-        if text:
-            return text
-        ok, decoded_info, _, _ = detector.detectAndDecodeMulti(variant)
-        if ok and decoded_info:
-            if len(decoded_info) != 1:
-                raise GpgQrError(f"Expected exactly one QR code per image: {path}")
-            if decoded_info[0]:
-                return decoded_info[0]
-        fallback = zxingcpp.read_barcode(variant)
-        if fallback is not None and fallback.text:
-            return fallback.text
-    raise GpgQrError(f"No QR code could be decoded from image: {path}")
-
-
 def decode_payloads(payload_texts: Iterable[str]) -> tuple[Payload, PayloadMetadata]:
     packets = []
     for text in payload_texts:
@@ -325,6 +297,34 @@ def collect_image_paths(input_path: Path) -> list[Path]:
             raise GpgQrError(f"No supported image files found in {input_path}")
         return images
     return [input_path]
+
+
+def collect_text_payloads(input_path: Path) -> list[str]:
+    if input_path.is_dir():
+        files = sorted(
+            [
+                p
+                for p in input_path.iterdir()
+                if p.is_file()
+                and p.name != "manifest.json"
+                and (p.suffix.lower() in SUPPORTED_TEXT_SUFFIXES or p.suffix == "")
+            ]
+        )
+        if not files:
+            raise GpgQrError(f"No supported text payload files found in {input_path}")
+        payloads = [file.read_text(encoding="utf-8").strip() for file in files]
+        return [payload for payload in payloads if payload]
+
+    text = input_path.read_text(encoding="utf-8")
+    stripped = text.strip()
+    if not stripped:
+        raise GpgQrError(f"No payload text found in {input_path}")
+
+    # Allow either one payload per file or one payload per non-empty line.
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) == 1 and lines[0] == stripped:
+        return [stripped]
+    return lines
 
 
 def make_output_stem(input_path: Path) -> str:

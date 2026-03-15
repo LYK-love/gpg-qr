@@ -2,7 +2,7 @@
 
 [中文](workflow.md) | [English](workflow.en.md)
 
-本文档演示如何生成测试用 GPG 密钥、转换成二维码、再恢复并验证。
+本文档演示如何生成测试用 GPG 密钥、转换成二维码、显示在屏幕上或打印出来、扫码得到文本分片，再重组并验证。
 
 ## 前提
 
@@ -18,8 +18,6 @@ python -m pip install -e .
 ```
 
 ## 1. 生成测试密钥
-
-下面的命令会用批处理模式生成一个仅用于测试的密钥对：
 
 ```bash
 cat > /tmp/gpg-qr-batch.txt <<'EOF'
@@ -57,11 +55,6 @@ uid                 [ultimate] gpg-qr test <gpg-qr-test@example.com>
 
 ```bash
 gpg --export-secret-keys --armor FINGERPRINT_OR_LONG_KEY_ID > /tmp/privatekey.asc
-```
-
-确认文件内容是 ASCII Armor：
-
-```bash
 head -n 5 /tmp/privatekey.asc
 ```
 
@@ -70,63 +63,65 @@ head -n 5 /tmp/privatekey.asc
 ```bash
 mkdir -p /tmp/gpg-qr-images
 gpg-qr encode --input /tmp/privatekey.asc --output /tmp/gpg-qr-images --write-manifest
-```
-
-`manifest.json` 只是可选校验文件；只保留二维码图片也可以恢复。多张二维码也不需要按顺序命名或排序。
-
-如果私钥较大，输出目录里会有多张二维码，例如：
-
-```bash
 ls -1 /tmp/gpg-qr-images
 ```
 
-## 4. 从二维码恢复私钥
+`manifest.json` 只是可选校验文件。
 
-```bash
-gpg-qr decode --input /tmp/gpg-qr-images --output /tmp/restored.asc --output-format armor --manifest /tmp/gpg-qr-images/manifest.json
+## 4. 在屏幕上显示或打印二维码
+
+你可以直接把生成的二维码图片显示在电脑屏幕上，也可以再打印到纸上。对于人工端到端测试来说，用手机扫描屏幕上的二维码就是完全有效的验证方式。
+如果这些图片或后续导出的 PDF 只是为了打印到纸上，打印完成后应尽快从电脑中删除，不要长期保留。
+
+## 5. 用设备扫描二维码
+
+下一步使用手机、电脑或其他设备的扫码功能，逐张扫描这些二维码，并把每次扫描得到的文本分别保存下来。
+这些扫码结果本身是 JSON 文本；像 `payload-001.txt` 这样的文件，保存的就是每次扫码得到的一段 JSON。
+
+例如，把每一段扫码文本各自保存成一个文件：
+
+```text
+/tmp/scanned-payloads/
+├── payload-001.txt
+├── payload-002.txt
+└── payload-003.txt
 ```
 
-没有 `manifest.json` 时也可以直接恢复：
+这些文本分片不需要按顺序命名；只要同一组分片完整存在即可。
+
+## 6. 重组私钥
 
 ```bash
-gpg-qr decode --input /tmp/gpg-qr-images --output /tmp/restored.asc --output-format armor
+gpg-qr assemble --input /tmp/scanned-payloads --output /tmp/restored.asc --output-format armor --manifest /tmp/gpg-qr-images/manifest.json
 ```
 
-## 5. 验证恢复结果
+没有 `manifest.json` 时：
 
-直接做文本比对：
+```bash
+gpg-qr assemble --input /tmp/scanned-payloads --output /tmp/restored.asc --output-format armor
+```
+
+## 7. 验证结果
 
 ```bash
 diff -u /tmp/privatekey.asc /tmp/restored.asc
-```
-
-也可以用 `cmp` 做二进制级别比对：
-
-```bash
 cmp /tmp/privatekey.asc /tmp/restored.asc
+gpg-qr verify --input /tmp/scanned-payloads --key /tmp/privatekey.asc --manifest /tmp/gpg-qr-images/manifest.json
 ```
 
-也可以直接让项目自己验证：
-
-```bash
-gpg-qr verify --input /tmp/gpg-qr-images --key /tmp/privatekey.asc --manifest /tmp/gpg-qr-images/manifest.json
-```
-
-如果你要做打印冷备份，可以继续导出 PDF：
+如果要做打印冷备份 PDF：
 
 ```bash
 gpg-qr export-pdf --input /tmp/gpg-qr-images --output /tmp/gpg-qr-backup.pdf --manifest /tmp/gpg-qr-images/manifest.json --title "GPG Cold Backup"
 ```
 
-## 6. 二进制格式验证
-
-如果你想验证二进制导出与恢复：
+## 8. 二进制格式验证
 
 ```bash
 gpg --export-secret-keys FINGERPRINT_OR_LONG_KEY_ID > /tmp/privatekey.gpg
 mkdir -p /tmp/gpg-qr-binary-images
 gpg-qr encode --input /tmp/privatekey.gpg --input-format binary --output /tmp/gpg-qr-binary-images
-gpg-qr decode --input /tmp/gpg-qr-binary-images --output /tmp/restored.gpg --output-format binary
+gpg-qr assemble --input /tmp/scanned-payloads-binary --output /tmp/restored.gpg --output-format binary
 cmp /tmp/privatekey.gpg /tmp/restored.gpg
 ```
 
@@ -134,4 +129,5 @@ cmp /tmp/privatekey.gpg /tmp/restored.gpg
 
 - `%no-protection` 会生成没有口令保护的测试密钥，仅适合本地临时验证
 - 不要用真实生产私钥做公开截图或分享二维码
+- 如果二维码图片、PDF 或导出的私钥文件只是中间产物，用完后应及时删除
 - 私钥通常较大，生成多张二维码是正常现象

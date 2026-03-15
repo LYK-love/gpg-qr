@@ -2,13 +2,13 @@
 
 [中文](README.md) | [English](README.en.md)
 
-`gpg-qr` is an offline CLI tool for converting GPG/OpenPGP private keys to QR code images and reconstructing keys from QR codes.
+`gpg-qr` is an offline CLI tool for turning GPG/OpenPGP private keys into printable QR codes and assembling scanned QR payload text back into complete keys.
 
 Convert GPG private keys to QR images for paper backup and recovery.
 
 <img src="docs/assets/demo-qrs/demo-privatekey.001-of-001.png" alt="demo qr" width="220" />
 
-The [demo QR](docs/assets/demo-qrs/demo-privatekey.001-of-001.png) shown above corresponds to this [demo `.asc` file](docs/assets/demo-privatekey.asc); both are synthetic public demo data only.
+The [demo QR](docs/assets/demo-qrs/demo-privatekey.001-of-001.png) shown above corresponds to this [demo `.asc` file](docs/assets/demo-privatekey.asc). The repository also includes [demo payloads](docs/assets/demo-payloads) that simulate the text fragments returned by device scanning. All of them are synthetic public demo data only.
 
 This project exists to make it practical to store a private key on paper. One common reason for choosing paper backup is that well-preserved paper can outlast disks, tapes, USB drives, and many other storage media by a wide margin. For more background on why someone might want to keep key material on paper, see [paperkey](https://github.com/dmshaw/paperkey).
 
@@ -19,22 +19,27 @@ Shortest demo:
 ```bash
 rm -rf /tmp/demo-qrs
 gpg-qr encode --input ./docs/assets/demo-privatekey.asc --output /tmp/demo-qrs
-gpg-qr decode --input ./docs/assets/demo-qrs --output /tmp/demo-restored.asc --output-format armor
+# ./docs/assets/demo-payloads contains example text fragments simulating device scan results
+gpg-qr assemble --input ./docs/assets/demo-payloads --output /tmp/demo-restored.asc --output-format armor
 diff -u ./docs/assets/demo-privatekey.asc /tmp/demo-restored.asc
 ```
 
-If `diff` prints nothing, the `.asc -> QR -> .asc` round trip is identical.
+After running this, `/tmp/demo-qrs` contains QR images ready to display or print; you can show them on a screen or print them on paper and scan them with a device.
+The scanned text itself is JSON; files such as `demo payloads` or `payload-001.txt` simply store those JSON text fragments.
+Here `assemble` reads simulated scanned text fragments, not QR image files.
+If `diff` prints nothing, the `.asc -> QR -> scanned payload text -> .asc` recovery path is identical.
 
 Note:
-`manifest.json` is an optional verification file; QR images alone are sufficient for recovery.
-If a key spans multiple QR images, the image files do not need to be named or supplied in order; as long as the full set of chunks is present, the tool reconstructs them by the embedded chunk index.
+`manifest.json` is an optional verification file; scanned text payloads alone are sufficient for assembly.
+If a key spans multiple QR codes, the scanned payloads do not need to be named or supplied in order; as long as the full set is present, the tool reconstructs them by the embedded chunk index.
+If the QR images or exported PDF only exist for printing onto paper, delete those images, PDFs, and other intermediate files from the computer as soon as printing is done.
 
 ## Features
 
 - ASCII-armored private key input and output
 - Binary private key input and output
 - Automatic chunking for large keys across multiple QR PNG files
-- Reconstruction from a single QR image or a directory of QR images
+- Assembly of scanned QR payload text back into a complete key
 - Optional `manifest.json` output with SHA-256, original size, and chunk count
 - `inspect` and `verify` subcommands for easier validation
 - `export-pdf` for generating a printable cold-backup PDF
@@ -74,10 +79,10 @@ Encode:
 gpg-qr encode --input privatekey.asc --output ./qrs
 ```
 
-Restore:
+Assemble:
 
 ```bash
-gpg-qr decode --input ./qrs --output restored.key
+gpg-qr assemble --input ./scanned-payloads --output restored.key
 ```
 
 Export a printable PDF:
@@ -86,10 +91,10 @@ Export a printable PDF:
 gpg-qr export-pdf --input ./qrs --output ./backup.pdf --manifest ./qrs/manifest.json --title "GPG Cold Backup" --page-size a4
 ```
 
-Inspect metadata as JSON:
+Inspect scanned payload metadata as JSON:
 
 ```bash
-gpg-qr inspect --input ./qrs --json
+gpg-qr inspect --input ./scanned-payloads --json
 ```
 
 ## Testing

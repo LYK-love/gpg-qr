@@ -11,8 +11,8 @@ from .core import (
     GpgQrError,
     build_manifest,
     collect_image_paths,
+    collect_text_payloads,
     decode_payloads,
-    decode_qr_image,
     encode_qr_image,
     make_output_stem,
     make_qr_payloads,
@@ -43,9 +43,8 @@ def cmd_encode(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_decode(args: argparse.Namespace) -> int:
-    paths = collect_image_paths(Path(args.input))
-    payload_texts = [decode_qr_image(path) for path in paths]
+def cmd_assemble(args: argparse.Namespace) -> int:
+    payload_texts = collect_text_payloads(Path(args.input))
     payload, metadata = decode_payloads(payload_texts)
     if args.manifest:
         verify_manifest(read_manifest(Path(args.manifest)), payload)
@@ -58,15 +57,14 @@ def cmd_decode(args: argparse.Namespace) -> int:
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
-    paths = collect_image_paths(Path(args.input))
-    payload_texts = [decode_qr_image(path) for path in paths]
+    payload_texts = collect_text_payloads(Path(args.input))
     payload, metadata = decode_payloads(payload_texts)
     info = {
         "source_format": payload.source_format,
         "chunk_count": metadata.chunk_count,
         "original_size": metadata.original_size,
         "sha256": metadata.sha256,
-        "input_images": len(paths),
+        "input_payloads": len(payload_texts),
     }
     if args.manifest:
         manifest = read_manifest(Path(args.manifest))
@@ -82,8 +80,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     original = parse_input(Path(args.key), args.key_format)
-    paths = collect_image_paths(Path(args.input))
-    payload_texts = [decode_qr_image(path) for path in paths]
+    payload_texts = collect_text_payloads(Path(args.input))
     decoded, metadata = decode_payloads(payload_texts)
     if args.manifest:
         verify_manifest(read_manifest(Path(args.manifest)), decoded)
@@ -128,7 +125,7 @@ def cmd_export_pdf(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gpg-qr",
-        description="Convert GPG/OpenPGP private keys between key files, QR code images, and printable backups.",
+        description="Convert GPG/OpenPGP private keys between key files, QR payloads, and printable backups.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -159,41 +156,53 @@ def build_parser() -> argparse.ArgumentParser:
     )
     encode_parser.set_defaults(func=cmd_encode)
 
-    decode_parser = subparsers.add_parser(
-        "decode",
-        help="Decode one or more QR images back into a key file.",
-        description="Read a QR image or a directory of QR images and reconstruct the original private key.",
+    assemble_parser = subparsers.add_parser(
+        "assemble",
+        help="Assemble scanned QR payload text back into a key file.",
+        description="Read QR payload text fragments produced by device scanning and reconstruct the original private key.",
     )
-    decode_parser.add_argument("--input", required=True, help="Input QR image path or directory of QR images.")
-    decode_parser.add_argument("--output", required=True, help="Path for the reconstructed private key file.")
-    decode_parser.add_argument(
+    assemble_parser.add_argument(
+        "--input",
+        required=True,
+        help="Input text file or directory of text files containing scanned QR payloads.",
+    )
+    assemble_parser.add_argument("--output", required=True, help="Path for the reconstructed private key file.")
+    assemble_parser.add_argument(
         "--output-format",
         choices=["auto", "armor", "binary"],
         default="auto",
         help="Write the result as ASCII armor, binary, or the original source format.",
     )
-    decode_parser.add_argument(
+    assemble_parser.add_argument(
         "--manifest",
         help="Optional manifest.json path to verify chunk count, size, and SHA-256 before writing output.",
     )
-    decode_parser.set_defaults(func=cmd_decode)
+    assemble_parser.set_defaults(func=cmd_assemble)
 
     inspect_parser = subparsers.add_parser(
         "inspect",
-        help="Inspect QR images without writing a key file.",
-        description="Read QR images and print metadata such as source format, chunk count, size, and SHA-256.",
+        help="Inspect scanned QR payload text without writing a key file.",
+        description="Read scanned QR payload text and print metadata such as source format, chunk count, size, and SHA-256.",
     )
-    inspect_parser.add_argument("--input", required=True, help="Input QR image path or directory of QR images.")
+    inspect_parser.add_argument(
+        "--input",
+        required=True,
+        help="Input text file or directory of text files containing scanned QR payloads.",
+    )
     inspect_parser.add_argument("--manifest", help="Optional manifest.json path to verify against decoded data.")
     inspect_parser.add_argument("--json", action="store_true", help="Print inspection metadata as JSON.")
     inspect_parser.set_defaults(func=cmd_inspect)
 
     verify_parser = subparsers.add_parser(
         "verify",
-        help="Verify QR images against an original key file.",
-        description="Decode QR images and compare the result with an original ASCII-armored or binary key file.",
+        help="Verify scanned QR payload text against an original key file.",
+        description="Assemble scanned QR payload text and compare the result with an original ASCII-armored or binary key file.",
     )
-    verify_parser.add_argument("--input", required=True, help="Input QR image path or directory of QR images.")
+    verify_parser.add_argument(
+        "--input",
+        required=True,
+        help="Input text file or directory of text files containing scanned QR payloads.",
+    )
     verify_parser.add_argument("--key", required=True, help="Original key file to compare against.")
     verify_parser.add_argument(
         "--key-format",
